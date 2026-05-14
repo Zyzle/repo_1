@@ -49,7 +49,7 @@ jobs:
   run_repo_2:
     needs: build_repo_1
     if: ${{ needs.build_repo_1.result == 'success' && (inputs.target == 'repo_2' || inputs.target == 'both') }}
-    uses: Zyzle/repo_2/.github/workflows/reusable-build.yml@main
+    uses: Zyzle/repo_2/.github/workflows/reusable-build.yml@master
     with:
       repository: Zyzle/repo_2
       build_reason: ${{ inputs.build_reason }}
@@ -60,7 +60,7 @@ jobs:
   run_repo_3:
     needs: build_repo_1
     if: ${{ inputs.target == 'repo_3' || inputs.target == 'both' }}
-    uses: Zyzle/repo_3/.github/workflows/reusable-build.yml@main
+    uses: Zyzle/repo_3/.github/workflows/reusable-build.yml@master
     with:
       repository: Zyzle/repo_3
       build_reason: ${{ inputs.build_reason }}
