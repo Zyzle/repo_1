@@ -1,0 +1,117 @@
+name: Orchestrate
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which downstream workflow(s) to call"
+        required: true
+        type: choice
+        default: both
+        options:
+          - repo_2
+          - repo_3
+          - both
+      build_reason:
+        description: "Message to pass to downstream workflow(s)"
+        required: true
+        type: string
+        default: triggered-from-repo-1
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build_repo_1:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo_1
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build repo_1
+        run: pnpm run build
+
+  run_repo_2:
+    needs: build_repo_1
+    if: ${{ needs.build_repo_1.result == 'success' && (inputs.target == 'repo_2' || inputs.target == 'both') }}
+    uses: Zyzle/repo_2/.github/workflows/reusable-build.yml@main
+    with:
+      repository: Zyzle/repo_2
+      build_reason: ${{ inputs.build_reason }}
+      build_script: build
+    secrets:
+      cross_repo_token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+  run_repo_3:
+    needs: build_repo_1
+    if: ${{ inputs.target == 'repo_3' || inputs.target == 'both' }}
+    uses: Zyzle/repo_3/.github/workflows/reusable-build.yml@main
+    with:
+      repository: Zyzle/repo_3
+      build_reason: ${{ inputs.build_reason }}
+      build_script: build
+    secrets:
+      cross_repo_token: ${{ secrets.CROSS_REPO_TOKEN }}
+
+  report:
+    runs-on: ubuntu-latest
+    needs:
+      - build_repo_1
+      - run_repo_2
+      - run_repo_3
+    if: ${{ always() }}
+    steps:
+      - name: Summarize downstream statuses
+        env:
+          TARGET: ${{ inputs.target }}
+          REASON: ${{ inputs.build_reason }}
+          REPO1_RESULT: ${{ needs.build_repo_1.result }}
+          REPO2_RESULT: ${{ needs.run_repo_2.result }}
+          REPO3_RESULT: ${{ needs.run_repo_3.result }}
+        run: |
+          echo "## Downstream Build Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "- requested target: $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          echo "- build_reason: $REASON" >> "$GITHUB_STEP_SUMMARY"
+          echo "- repo_1 build result: $REPO1_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "- repo_2 result: $REPO2_RESULT" >> "$GITHUB_STEP_SUMMARY"
+          echo "- repo_3 result: $REPO3_RESULT" >> "$GITHUB_STEP_SUMMARY"
+
+          should_fail=false
+
+          if [[ "$REPO1_RESULT" != "success" ]]; then
+            echo "repo_1 build did not succeed; downstream jobs were skipped" >> "$GITHUB_STEP_SUMMARY"
+            should_fail=true
+          fi
+
+          if [[ "$TARGET" == "repo_2" || "$TARGET" == "both" ]]; then
+            if [[ "$REPO2_RESULT" != "success" ]]; then
+              echo "repo_2 did not succeed" >> "$GITHUB_STEP_SUMMARY"
+              should_fail=true
+            fi
+          fi
+
+          if [[ "$TARGET" == "repo_3" || "$TARGET" == "both" ]]; then
+            if [[ "$REPO3_RESULT" != "success" ]]; then
+              echo "repo_3 did not succeed" >> "$GITHUB_STEP_SUMMARY"
+              should_fail=true
+            fi
+          fi
+
+          if [[ "$should_fail" == "true" ]]; then
+            exit 1
+          fi
